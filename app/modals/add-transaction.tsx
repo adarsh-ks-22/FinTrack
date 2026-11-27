@@ -17,6 +17,7 @@ import {
   Platform,
   Pressable,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -112,7 +113,7 @@ export default function AddTransactionModal() {
   const isEdit = !!activeId;
 
   const { currencySymbol } = useSettingsStore();
-  const { loadTransactions } = useTransactionStore();
+  const { loadTransactions, deleteTransaction } = useTransactionStore();
   const { computeDerivedValues } = useBudgetStore();
 
   // Form state
@@ -123,9 +124,37 @@ export default function AddTransactionModal() {
   const [dateTimeStr, setDateTimeStr] = useState('');
   const [comments, setComments] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [isLoadingEdit, setIsLoadingEdit] = useState(isEdit);
   const [errors, setErrors] = useState<FormErrors>({});
   const [showCalendarModal, setShowCalendarModal] = useState(false);
+
+  function handleDeletePermanently() {
+    if (!activeId || isDeleting) return;
+
+    Alert.alert(
+      'Delete Permanently?',
+      'This transaction will be removed from your expenses and will never be re-added when syncing messages.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setIsDeleting(true);
+              await deleteTransaction(activeId);
+              computeDerivedValues();
+              router.back();
+            } catch (err) {
+              console.error('[AddTransaction] Delete failed:', err);
+              setIsDeleting(false);
+            }
+          },
+        },
+      ]
+    );
+  }
 
   function handleSelectCalendarDate(selectedDate: Date) {
     if (!selectedDate || isNaN(selectedDate.getTime())) {
@@ -643,6 +672,27 @@ export default function AddTransactionModal() {
               <Ionicons name="pencil-outline" size={14} color="#9ca3af" />
               <Text className="ml-1 text-xs text-gray-400">Source: Manual entry</Text>
             </View>
+
+            {/* ── Permanent Delete Option (Edit Mode) ── */}
+            {isEdit && (
+              <TouchableOpacity
+                onPress={handleDeletePermanently}
+                disabled={isDeleting || isSaving}
+                activeOpacity={0.7}
+                className="mt-6 flex-row items-center justify-center rounded-xl border border-red-200 bg-red-50 py-3.5 dark:border-red-900/40 dark:bg-red-950/30"
+              >
+                {isDeleting ? (
+                  <ActivityIndicator size="small" color="#ef4444" />
+                ) : (
+                  <>
+                    <Ionicons name="trash-outline" size={18} color="#ef4444" />
+                    <Text className="ml-2 font-semibold text-red-600 dark:text-red-400">
+                      Delete Transaction Permanently
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
           </ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>

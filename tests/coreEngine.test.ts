@@ -379,7 +379,112 @@ assert(needsLimit === 25000, 'Calculates 50% needs limit accurately (₹25,000)'
 assert(wantsLimit === 15000, 'Calculates 30% wants limit accurately (₹15,000)');
 assert(savingsTarget === 10000, 'Calculates 20% savings target accurately (₹10,000)');
 
-console.log(`\nCore Engine Test Summary: ${passed} Passed, ${failed} Failed.`);
-if (failed > 0) {
+// 12. Permanent Deletion & SMS Resync Prevention Safeguards
+import {
+  normalizeSmsText,
+  extractReferenceIds,
+  markAsPermanentlyDeleted,
+  isPermanentlyDeleted,
+  getPermanentlyDeletedCount,
+  clearPermanentlyDeletedList,
+} from '../src/services/deletedTransactionService';
+
+console.log('\n--- Running Permanent Deletion & SMS Resync Safeguards Tests ---');
+
+// 1. SMS text normalization
+const sampleText1 = 'Dear Customer, INR 450.00 debited from A/C **1234 on 15-Nov-2024 to VPA swiggy@hdfcbank!';
+const normalized1 = normalizeSmsText(sampleText1);
+assert(
+  normalized1 === 'dearcustomerinr45000debitedfromac1234on15nov2024tovpaswiggyhdfcbank',
+  'normalizeSmsText strips punctuation and lowercases text',
+  `Got: ${normalized1}`
+);
+assert(normalizeSmsText(null) === '', 'normalizeSmsText handles null safely');
+assert(normalizeSmsText('') === '', 'normalizeSmsText handles empty string safely');
+
+// 2. Reference ID extraction
+const sampleWithRefs = 'Paid Rs.450 to Swiggy on PhonePe using HDFC. UPI Ref No: 432109876543. Txn ID: TXN99887766.';
+const extractedRefs = extractReferenceIds(sampleWithRefs);
+assert(extractedRefs.includes('432109876543'), 'extractReferenceIds finds 12-digit UPI ref');
+assert(extractedRefs.includes('txn99887766'), 'extractReferenceIds finds Txn ID');
+
+(async () => {
+  // 3. Permanent Deletion Blacklist Lifecycle
+  await clearPermanentlyDeletedList();
+  assert(getPermanentlyDeletedCount() === 0, 'Blacklist starts empty after clear');
+
+  const testRawSms = 'Dear Customer, INR 450.00 debited from A/C **1234 on 15-Nov-2024 to VPA swiggy@hdfcbank (UPI Ref No 432109876543).';
+  const testTimestamp = 1731664800000; // 15-Nov-2024
+
+  // Before deletion: should NOT be marked as deleted
+  assert(
+    !isPermanentlyDeleted({ rawSms: testRawSms, amount: 450, timestamp: testTimestamp }),
+    'Transaction is not marked as permanently deleted before being deleted'
+  );
+
+  // Mark as permanently deleted
+  await markAsPermanentlyDeleted({
+    id: 'tx_delete_test_1',
+    amount: 450,
+    timestamp: testTimestamp,
+    rawSms: testRawSms,
+    comments: 'Auto: Swiggy',
+  });
+
+  assert(getPermanentlyDeletedCount() === 1, 'Blacklist count increments to 1 after deletion');
+
+  // Match 1: Exact raw SMS match
+  assert(
+    isPermanentlyDeleted({ rawSms: testRawSms }),
+    'Blocks re-sync by exact raw SMS match'
+  );
+
+  // Match 2: Normalized match (minor spacing / punctuation difference)
+  const slightlyDifferentSms = '  DEAR CUSTOMER, INR 450.00 debited from A/C **1234 on 15-Nov-2024 to VPA swiggy@hdfcbank (UPI Ref No 432109876543). \n';
+  assert(
+    isPermanentlyDeleted({ rawSms: slightlyDifferentSms }),
+    'Blocks re-sync by normalized SMS text (handles whitespace and case differences)'
+  );
+
+  // Match 3: Reference ID match from a dual notification (e.g. PhonePe debit alert for same payment)
+  const phonePeSmsSamePayment = 'Paid Rs.450.00 to Swiggy. UPI Ref No 432109876543.';
+  assert(
+    isPermanentlyDeleted({ rawSms: phonePeSmsSamePayment, amount: 450, timestamp: testTimestamp + 15000 }),
+    'Blocks re-sync of dual/duplicate payment message by UPI reference ID'
+  );
+
+  // Match 4: Amount + Timestamp proximity (within 3 minutes)
+  assert(
+    isPermanentlyDeleted({ amount: 450, timestamp: testTimestamp + 60 * 1000 }),
+    'Blocks re-sync of message with matching amount within 3-minute proximity window'
+  );
+
+  // Non-match 1: Same amount but outside proximity window (e.g. 10 days later)
+  assert(
+    !isPermanentlyDeleted({ amount: 450, timestamp: testTimestamp + 10 * 24 * 60 * 60 * 1000 }),
+    'Allows legitimate future transaction of same amount outside proximity window'
+  );
+
+  // Non-match 2: Completely different SMS
+  const differentSms = 'Your Acct XX9012 is debited for Rs 1,299.00 on 13-Nov-24 Info: INF*AMAZON*123.';
+  assert(
+    !isPermanentlyDeleted({ rawSms: differentSms, amount: 1299, timestamp: testTimestamp }),
+    'Allows non-deleted, unrelated transactions through'
+  );
+
+  // Reset blacklist
+  await clearPermanentlyDeletedList();
+  assert(getPermanentlyDeletedCount() === 0, 'Blacklist count resets to 0 after clearPermanentlyDeletedList');
+  assert(
+    !isPermanentlyDeleted({ rawSms: testRawSms, amount: 450, timestamp: testTimestamp }),
+    'After resetting blacklist, SMS can be re-synced if user desires'
+  );
+
+  console.log(`\nCore Engine Test Summary: ${passed} Passed, ${failed} Failed.`);
+  if (failed > 0) {
+    process.exit(1);
+  }
+})().catch((err) => {
+  console.error('Fatal error in async test runner:', err);
   process.exit(1);
-}
+});

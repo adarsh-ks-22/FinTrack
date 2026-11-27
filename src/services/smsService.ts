@@ -8,6 +8,12 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import { readSmsInbox, addSmsListener, isNativeSmsAvailable } from 'fintrack-sms';
 import { Category, ExpenseType, Source, TransactionRecord } from '@/types';
 import { parseSms, ParsedSmsResult } from './smsParser';
+import {
+  initDeletedTransactions,
+  isPermanentlyDeleted,
+  normalizeSmsText,
+  extractReferenceIds,
+} from './deletedTransactionService';
 import { useTransactionStore } from '@/stores/useTransactionStore';
 import { useBudgetStore } from '@/stores/useBudgetStore';
 import { useSettingsStore } from '@/stores/useSettingsStore';
@@ -246,6 +252,8 @@ export async function processIncomingSms(
   body: string,
   timestamp: number = Date.now()
 ): Promise<{ logged: boolean; parsed: ParsedSmsResult }> {
+  await initDeletedTransactions();
+
   // 1. Parse SMS
   const parsed = parseSms(body);
 
@@ -256,7 +264,15 @@ export async function processIncomingSms(
     return { logged: false, parsed };
   }
 
-  // 2. Insert into WatermelonDB via useTransactionStore
+  // 2. Check if this transaction has been permanently deleted/ignored by the user
+  if (isPermanentlyDeleted({ rawSms: body, amount: parsed.amount, timestamp })) {
+    console.log(
+      `[smsService] Skipped auto-logging: SMS transaction (₹${parsed.amount}) was permanently deleted by user.`
+    );
+    return { logged: false, parsed };
+  }
+
+  // 3. Insert into WatermelonDB via useTransactionStore
   const comments = `Auto: ${parsed.merchant || 'Bank Debit'}${
     parsed.accountRef ? ` (${parsed.accountRef})` : ''
   }`;
@@ -340,6 +356,7 @@ export async function syncSmsInbox(
   }
 
   try {
+    await initDeletedTransactions();
     const sinceTimestamp = Date.now() - daysBack * 24 * 60 * 60 * 1000;
     const messages = await readSmsInbox(limit, sinceTimestamp);
 
@@ -348,15 +365,24 @@ export async function syncSmsInbox(
     }
 
     // Load existing transactions to avoid duplicate imports
-    const existingTxs = useTransactionStore.getState().transactions;
-    const existingSignatures = new Set<string>();
+    const existingTxs = [...useTransactionStore.getState().transactions];
+    const existingExactSignatures = new Set<string>();
+    const existingNormalizedSignatures = new Set<string>();
+    const existingRefSignatures = new Set<string>();
 
     for (const tx of existingTxs) {
       if (tx.rawSms) {
-        existingSignatures.add(tx.rawSms.trim().toLowerCase());
+        existingExactSignatures.add(tx.rawSms.trim().toLowerCase());
+        const norm = normalizeSmsText(tx.rawSms);
+        if (norm) existingNormalizedSignatures.add(norm);
+
+        const refs = extractReferenceIds(tx.rawSms);
+        for (const ref of refs) {
+          existingRefSignatures.add(`ref_${ref}_${tx.amount}`);
+        }
       }
       // Also match by timestamp proximity (within 3s) + amount
-      existingSignatures.add(`${Math.round(tx.timestamp / 3000)}_${tx.amount}`);
+      existingExactSignatures.add(`${Math.round(tx.timestamp / 3000)}_${tx.amount}`);
     }
 
     let addedCount = 0;
@@ -365,18 +391,66 @@ export async function syncSmsInbox(
       const rawText = msg.body?.trim();
       if (!rawText) continue;
 
-      // Quick deduplication check before heavy parsing
-      if (existingSignatures.has(rawText.toLowerCase())) {
+      // 1. Skip if message is permanently deleted by user (by exact or normalized raw text)
+      if (isPermanentlyDeleted({ rawSms: rawText })) {
+        continue;
+      }
+
+      // 2. Quick deduplication check before heavy parsing
+      const lowerRaw = rawText.toLowerCase();
+      if (existingExactSignatures.has(lowerRaw)) {
+        continue;
+      }
+      const normRaw = normalizeSmsText(rawText);
+      if (normRaw && existingNormalizedSignatures.has(normRaw)) {
         continue;
       }
 
       const parsed = parseSms(rawText);
-      if (!parsed.isDebit || !parsed.amount || parsed.amount <= 0) {
+      const validAmount = parsed.amount;
+      if (!parsed.isDebit || !validAmount || validAmount <= 0) {
         continue;
       }
 
-      const timeSignature = `${Math.round(msg.date / 3000)}_${parsed.amount}`;
-      if (existingSignatures.has(timeSignature)) {
+      // 3. Skip if permanently deleted with known amount and timestamp
+      if (
+        isPermanentlyDeleted({
+          rawSms: rawText,
+          amount: validAmount,
+          timestamp: msg.date,
+        })
+      ) {
+        continue;
+      }
+
+      // 4. Duplicate banking/UPI reference ID check against existing transactions
+      const msgRefs = extractReferenceIds(rawText);
+      let isRefDuplicate = false;
+      for (const ref of msgRefs) {
+        if (existingRefSignatures.has(`ref_${ref}_${validAmount}`)) {
+          isRefDuplicate = true;
+          break;
+        }
+      }
+      if (isRefDuplicate) {
+        continue;
+      }
+
+      // 5. Proximity time signature check (within 3s)
+      const timeSignature = `${Math.round(msg.date / 3000)}_${validAmount}`;
+      if (existingExactSignatures.has(timeSignature)) {
+        continue;
+      }
+
+      // 6. Proximity check: If another SMS_Auto transaction with the exact same amount
+      // was received within 120 seconds (e.g. Bank debit SMS + PhonePe/GPay app SMS for same debit)
+      const isDualSmsDuplicate = existingTxs.some(
+        (tx) =>
+          tx.source === Source.SMS_Auto &&
+          Math.abs(tx.amount - validAmount) < 0.01 &&
+          Math.abs(tx.timestamp - msg.date) <= 120 * 1000
+      );
+      if (isDualSmsDuplicate) {
         continue;
       }
 
@@ -386,7 +460,7 @@ export async function syncSmsInbox(
       }`;
 
       await useTransactionStore.getState().addTransaction({
-        amount: parsed.amount,
+        amount: validAmount,
         category: parsed.category,
         expenseType: parsed.expenseType,
         source: Source.SMS_Auto,
@@ -395,8 +469,24 @@ export async function syncSmsInbox(
         rawSms: rawText,
       });
 
-      existingSignatures.add(rawText.toLowerCase());
-      existingSignatures.add(timeSignature);
+      existingExactSignatures.add(lowerRaw);
+      if (normRaw) existingNormalizedSignatures.add(normRaw);
+      existingExactSignatures.add(timeSignature);
+      for (const ref of msgRefs) {
+        existingRefSignatures.add(`ref_${ref}_${validAmount}`);
+      }
+      existingTxs.push({
+        id: `temp_${Date.now()}_${addedCount}`,
+        amount: validAmount,
+        category: parsed.category,
+        expenseType: parsed.expenseType,
+        source: Source.SMS_Auto,
+        comments,
+        timestamp: msg.date,
+        rawSms: rawText,
+        createdAt: msg.date,
+        updatedAt: msg.date,
+      });
       addedCount++;
     }
 
@@ -434,6 +524,9 @@ let activeSmsSubscription: any = null;
  * this listener automatically captures and logs it.
  */
 export function initRealtimeSmsListener(): () => void {
+  // Pre-load permanently deleted signatures cache into memory
+  initDeletedTransactions();
+
   if (activeSmsSubscription) {
     activeSmsSubscription.remove?.();
     activeSmsSubscription = null;

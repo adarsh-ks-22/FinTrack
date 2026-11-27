@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { TransactionRecord, ExpenseType, Source, Category } from '@/types';
 import { database } from '@/db/database';
 import { Transaction } from '@/db/models/Transaction';
+import { markAsPermanentlyDeleted } from '@/services/deletedTransactionService';
 
 // --------------- Types ---------------
 
@@ -139,8 +140,22 @@ export const useTransactionStore = create<TransactionStoreState>()((set, get) =>
   const deleteTransaction = async (id: string) => {
     const collection = database.get<Transaction>('transactions');
     await database.write(async () => {
-      const record = await collection.find(id);
-      await record.destroyPermanently();
+      try {
+        const record = await collection.find(id);
+        if (record) {
+          // Permanently blacklist transaction so SMS resync or live broadcast never re-imports it
+          await markAsPermanentlyDeleted({
+            id: record.id,
+            amount: record.amount,
+            timestamp: record.timestamp,
+            rawSms: record.rawSms,
+            comments: record.comments,
+          });
+          await record.destroyPermanently();
+        }
+      } catch (err) {
+        console.warn('[useTransactionStore] Error while deleting transaction:', err);
+      }
     });
     await loadTransactions();
   };
