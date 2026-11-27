@@ -353,7 +353,7 @@ export default function TransactionsScreen() {
           data={sorted}
           keyExtractor={keyExtractor}
           renderItem={renderItem}
-          contentContainerStyle={{ paddingTop: 12, paddingBottom: 100 }}
+          contentContainerStyle={{ paddingTop: 12, paddingBottom: 120 }}
           showsVerticalScrollIndicator={false}
           removeClippedSubviews
           refreshControl={

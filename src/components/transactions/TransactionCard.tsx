@@ -13,6 +13,7 @@ import {
   Pressable,
   TouchableHighlight,
   Dimensions,
+  Alert,
 } from 'react-native';
 import { router } from 'expo-router';
 import { formatInTimeZone } from 'date-fns-tz';
@@ -106,27 +107,51 @@ export function TransactionCard({ item, deletable = true }: TransactionCardProps
     })
   ).current;
 
-  const handleDelete = useCallback(async () => {
+  const handleDelete = useCallback(() => {
     if (isDeleting.current) return;
-    isDeleting.current = true;
 
-    // Animate card out to the left before removing
-    Animated.timing(translateX, {
-      toValue: -SCREEN_WIDTH,
-      duration: 250,
-      useNativeDriver: true,
-    }).start(async () => {
-      try {
-        await deleteTransactionFromDB(item.id);
-        computeDerivedValues();
-      } catch (e) {
-        console.error('[TransactionCard] Delete failed:', e);
-        // Snap back on error
-        translateX.setValue(0);
-        isDeleting.current = false;
-      }
-    });
-  }, [item.id]);
+    Alert.alert(
+      'Delete Transaction Permanently?',
+      'This transaction will be removed from your expenses and will never be re-added when syncing messages.',
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+          onPress: () => {
+            Animated.spring(translateX, {
+              toValue: 0,
+              useNativeDriver: true,
+              tension: 60,
+              friction: 10,
+            }).start();
+          },
+        },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: () => {
+            isDeleting.current = true;
+            // Animate card out to the left before removing
+            Animated.timing(translateX, {
+              toValue: -SCREEN_WIDTH,
+              duration: 250,
+              useNativeDriver: true,
+            }).start(async () => {
+              try {
+                await deleteTransactionFromDB(item.id);
+                computeDerivedValues();
+              } catch (e) {
+                console.error('[TransactionCard] Delete failed:', e);
+                // Snap back on error
+                translateX.setValue(0);
+                isDeleting.current = false;
+              }
+            });
+          },
+        },
+      ]
+    );
+  }, [item.id, deleteTransactionFromDB, computeDerivedValues, translateX]);
 
   const handleTap = useCallback(() => {
     // If the card is swiped open, close it on tap instead of navigating

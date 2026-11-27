@@ -48,6 +48,11 @@ import {
   getMonthName,
 } from '@/services/pdfExportService';
 import { exportDatabaseBackup } from '@/services/backupService';
+import {
+  initDeletedTransactions,
+  getPermanentlyDeletedCount,
+  clearPermanentlyDeletedList,
+} from '@/services/deletedTransactionService';
 import { SmsSimulatorModal } from '@/components/sms/SmsSimulatorModal';
 import { ToastNotification, showToast } from '@/components/ui/ToastNotification';
 
@@ -223,11 +228,14 @@ export default function SettingsScreen() {
     estimatedSizeBytes: 32768,
     estimatedSizeFormatted: '32.0 KB',
   });
+  const [deletedSmsCount, setDeletedSmsCount] = useState<number>(0);
 
   const loadStorageMetrics = async () => {
     try {
       const info = await getDatabaseStorageInfo();
       setStorageInfo(info);
+      await initDeletedTransactions();
+      setDeletedSmsCount(getPermanentlyDeletedCount());
     } catch {
       // Fallback
     }
@@ -236,6 +244,31 @@ export default function SettingsScreen() {
   useEffect(() => {
     loadStorageMetrics();
   }, [allTransactions.length]);
+
+  const handleClearDeletedSmsList = () => {
+    if (deletedSmsCount === 0) {
+      showToast({ message: 'No deleted SMS records in blacklist.', variant: 'info' });
+      return;
+    }
+    Alert.alert(
+      'Reset Ignored SMS List?',
+      `Currently ${deletedSmsCount} deleted transaction${
+        deletedSmsCount > 1 ? 's are' : ' is'
+      } blocked from re-importing. Resetting will allow these SMS messages to be re-synced if you choose to sync your inbox.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset List',
+          style: 'destructive',
+          onPress: async () => {
+            await clearPermanentlyDeletedList();
+            setDeletedSmsCount(0);
+            showToast({ message: 'Ignored SMS blacklist cleared.', variant: 'success' });
+          },
+        },
+      ]
+    );
+  };
 
   // --------------- Currency Handlers ---------------
 
@@ -413,6 +446,8 @@ export default function SettingsScreen() {
                   onPress: async () => {
                     try {
                       await resetDatabaseToDefaults();
+                      await clearPermanentlyDeletedList();
+                      setDeletedSmsCount(0);
                       // Reset Zustand stores
                       useTransactionStore.getState().loadTransactions([], []);
                       useRecurringStore.getState().loadRecurring([]);
@@ -460,7 +495,7 @@ export default function SettingsScreen() {
     <SafeAreaView className="flex-1 bg-gray-50 dark:bg-gray-900" edges={['top']}>
       <ScreenHeader title="Settings & Tools" />
 
-      <ScrollView className="flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView className="flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
         {/* ── 1. Appearance / Theme Section ── */}
         <View className="mt-4">
           <Text className="mb-1.5 px-4 text-xs font-bold uppercase tracking-wider text-gray-400">
@@ -710,6 +745,17 @@ export default function SettingsScreen() {
               onPress={handleExportJsonBackup}
             />
 
+            {/* Ignored / Deleted SMS Blacklist */}
+            <SettingsRow
+              icon="shield-checkmark-outline"
+              iconColor="#6366f1"
+              iconBgColor="bg-indigo-50 dark:bg-indigo-950/40"
+              label="Ignored SMS Blacklist"
+              subtitle="Deleted transactions permanently blocked from SMS re-sync"
+              value={`${deletedSmsCount} ignored`}
+              onPress={handleClearDeletedSmsList}
+            />
+
             {/* Wipe / Clear Database Action */}
             <SettingsRow
               icon="trash-outline"
@@ -734,7 +780,7 @@ export default function SettingsScreen() {
               iconColor="#6b7280"
               iconBgColor="bg-gray-100 dark:bg-gray-700"
               label="Version"
-              value="1.0.4"
+              value="1.0.5"
             />
             <SettingsRow
               icon="shield-outline"
