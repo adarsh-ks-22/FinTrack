@@ -495,7 +495,7 @@ export default function SettingsScreen() {
     <SafeAreaView className="flex-1 bg-gray-50 dark:bg-gray-900" edges={['top']}>
       <ScreenHeader title="Settings & Tools" />
 
-      <ScrollView className="flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView className="flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
         {/* ── 1. Appearance / Theme Section ── */}
         <View className="mt-4">
           <Text className="mb-1.5 px-4 text-xs font-bold uppercase tracking-wider text-gray-400">

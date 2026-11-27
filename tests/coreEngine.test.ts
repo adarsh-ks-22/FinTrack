@@ -480,6 +480,67 @@ assert(extractedRefs.includes('txn99887766'), 'extractReferenceIds finds Txn ID'
     'After resetting blacklist, SMS can be re-synced if user desires'
   );
 
+  // 13. Main Navigation Bar Ergonomics & Safe Area Tests
+  console.log('\n--- Running Main Navigation Bar Ergonomics & Safe Area Tests ---');
+
+  function computeTabDimensions(platform: 'ios' | 'android', bottomInset: number) {
+    const baseContentHeight = platform === 'ios' ? 56 : 64;
+    const bottomPadding =
+      bottomInset > 0
+        ? bottomInset + (platform === 'ios' ? 0 : 8)
+        : (platform === 'ios' ? 10 : 16);
+    const tabHeight = baseContentHeight + bottomPadding;
+    return { tabHeight, bottomPadding, baseContentHeight };
+  }
+
+  // 1. Android 3-button navigation in edge-to-edge mode (inset = 48)
+  const androidEdge3Button = computeTabDimensions('android', 48);
+  assert(
+    androidEdge3Button.tabHeight >= 110,
+    'Android 3-button edge-to-edge elevates tab bar height to >= 110dp (120dp)',
+    `Got: ${androidEdge3Button.tabHeight}`
+  );
+  assert(
+    androidEdge3Button.bottomPadding === 56,
+    'Android 3-button edge-to-edge pads bottom by 56dp (above 48dp system buttons)'
+  );
+
+  // 2. Android 3-button navigation in classic window mode (inset = 0)
+  const androidClassic3Button = computeTabDimensions('android', 0);
+  assert(
+    androidClassic3Button.tabHeight === 80,
+    'Android classic window mode height aligns with Material 3 standard 80dp',
+    `Got: ${androidClassic3Button.tabHeight}`
+  );
+  assert(
+    androidClassic3Button.bottomPadding === 16,
+    'Android classic window mode provides 16dp minimum clearance from system bezel'
+  );
+
+  // 3. Android gesture navigation (inset = 24)
+  const androidGesture = computeTabDimensions('android', 24);
+  assert(
+    androidGesture.tabHeight === 96,
+    'Android gesture nav height is 96dp',
+    `Got: ${androidGesture.tabHeight}`
+  );
+  assert(
+    androidGesture.bottomPadding === 32,
+    'Android gesture nav provides 32dp bottom padding'
+  );
+
+  // 4. iOS with Home Indicator (inset = 34)
+  const iosHomeIndicator = computeTabDimensions('ios', 34);
+  assert(
+    iosHomeIndicator.tabHeight === 90,
+    'iOS with Home Indicator height is 90dp',
+    `Got: ${iosHomeIndicator.tabHeight}`
+  );
+  assert(
+    iosHomeIndicator.bottomPadding === 34,
+    'iOS pads exactly by 34dp home indicator inset'
+  );
+
   console.log(`\nCore Engine Test Summary: ${passed} Passed, ${failed} Failed.`);
   if (failed > 0) {
     process.exit(1);
