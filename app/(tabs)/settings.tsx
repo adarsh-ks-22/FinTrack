@@ -48,11 +48,7 @@ import {
   getMonthName,
 } from '@/services/pdfExportService';
 import { exportDatabaseBackup } from '@/services/backupService';
-import {
-  initDeletedTransactions,
-  getPermanentlyDeletedCount,
-  clearPermanentlyDeletedList,
-} from '@/services/deletedTransactionService';
+import { clearPermanentlyDeletedList } from '@/services/deletedTransactionService';
 import { SmsSimulatorModal } from '@/components/sms/SmsSimulatorModal';
 import { ToastNotification, showToast } from '@/components/ui/ToastNotification';
 
@@ -228,14 +224,11 @@ export default function SettingsScreen() {
     estimatedSizeBytes: 32768,
     estimatedSizeFormatted: '32.0 KB',
   });
-  const [deletedSmsCount, setDeletedSmsCount] = useState<number>(0);
 
   const loadStorageMetrics = async () => {
     try {
       const info = await getDatabaseStorageInfo();
       setStorageInfo(info);
-      await initDeletedTransactions();
-      setDeletedSmsCount(getPermanentlyDeletedCount());
     } catch {
       // Fallback
     }
@@ -244,31 +237,6 @@ export default function SettingsScreen() {
   useEffect(() => {
     loadStorageMetrics();
   }, [allTransactions.length]);
-
-  const handleClearDeletedSmsList = () => {
-    if (deletedSmsCount === 0) {
-      showToast({ message: 'No excluded transaction records found.', variant: 'info' });
-      return;
-    }
-    Alert.alert(
-      'Restore Excluded Transactions?',
-      `Currently ${deletedSmsCount} deleted transaction occurrence${
-        deletedSmsCount > 1 ? 's are' : ' is'
-      } excluded so they don't reappear during SMS sync. Future payments to merchants like Swiggy are always tracked normally.\n\nRestoring will allow these specific deleted entries to be re-imported if you choose to sync your inbox again.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Restore All',
-          style: 'destructive',
-          onPress: async () => {
-            await clearPermanentlyDeletedList();
-            setDeletedSmsCount(0);
-            showToast({ message: 'Excluded transactions list cleared.', variant: 'success' });
-          },
-        },
-      ]
-    );
-  };
 
   // --------------- Currency Handlers ---------------
 
@@ -447,7 +415,6 @@ export default function SettingsScreen() {
                     try {
                       await resetDatabaseToDefaults();
                       await clearPermanentlyDeletedList();
-                      setDeletedSmsCount(0);
                       // Reset Zustand stores
                       useTransactionStore.getState().loadTransactions([], []);
                       useRecurringStore.getState().loadRecurring([]);
@@ -743,17 +710,6 @@ export default function SettingsScreen() {
                 )
               }
               onPress={handleExportJsonBackup}
-            />
-
-            {/* Excluded Deleted Transactions */}
-            <SettingsRow
-              icon="receipt-outline"
-              iconColor="#6366f1"
-              iconBgColor="bg-indigo-50 dark:bg-indigo-950/40"
-              label="Excluded Deleted Transactions"
-              subtitle="Specific deleted entries excluded from inbox sync (merchants/senders never blocked)"
-              value={`${deletedSmsCount} excluded`}
-              onPress={handleClearDeletedSmsList}
             />
 
             {/* Wipe / Clear Database Action */}
