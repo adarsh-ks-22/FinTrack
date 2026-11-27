@@ -76,25 +76,26 @@ export function normalizeSmsText(text?: string | null): string {
 }
 
 /**
- * Extracts potential banking reference numbers (UPI ref, Txn ID, UTR) from SMS text.
+ * Extracts verified banking reference numbers (UPI ref, Txn ID, UTR, RRN) from SMS text.
+ * Strictly requires an explicit reference keyword prefix so bank account numbers,
+ * phone numbers, and merchant codes are NEVER misidentified as transaction references.
  */
 export function extractReferenceIds(text?: string | null): string[] {
   if (!text) return [];
   const refs: string[] = [];
 
-  // UPI Reference No (12 digits)
-  const upiMatches = text.match(/\b\d{12}\b/g);
-  if (upiMatches) refs.push(...upiMatches);
-
-  // General Ref / Txn ID patterns (e.g., "Ref: 12345678", "Txn: ABC12345")
+  // Genuine reference patterns (UPI ref no, UTR, Txn ID, RRN)
+  // Must be preceded by explicit reference keywords, NEVER matching bare account/phone numbers
   const refPatterns = [
-    /(?:upi\s*ref|ref\s*no|ref|txn\s*id|txn|utr)[:\s#]*([a-zA-Z0-9]{8,22})/gi,
+    /(?:upi\s*(?:ref|reference)?(?:\s*no)?|rrn|utr(?:\s*no)?|txn\s*(?:id|no)?|ref\s*(?:no)?|reference(?:\s*no)?)[:\s#.-]*([a-zA-Z0-9]{8,22})/gi,
   ];
 
   for (const pattern of refPatterns) {
     let match;
     while ((match = pattern.exec(text)) !== null) {
-      if (match[1]) refs.push(match[1].toLowerCase());
+      if (match[1]) {
+        refs.push(match[1].toLowerCase());
+      }
     }
   }
 
@@ -129,14 +130,6 @@ function rebuildSignatureCache(): void {
 
   for (const record of deletedRecords) {
     if (record.rawSms) {
-      const trimmed = record.rawSms.trim().toLowerCase();
-      deletedExactTextSignatures.add(trimmed);
-
-      const normalized = normalizeSmsText(record.rawSms);
-      if (normalized) {
-        deletedNormalizedTextSignatures.add(normalized);
-      }
-
       const refs = extractReferenceIds(record.rawSms);
       for (const ref of refs) {
         deletedReferenceSignatures.add(`ref_${ref}_${record.amount}`);
@@ -147,7 +140,8 @@ function rebuildSignatureCache(): void {
 
 /**
  * Records a transaction as permanently deleted.
- * Generates multiple deduplication signatures so future SMS syncs ignore it.
+ * Captures amount, timestamp, and verified reference ID so this specific
+ * transaction occurrence is not re-imported upon future inbox syncs.
  */
 export async function markAsPermanentlyDeleted(tx: {
   id: string;
@@ -173,7 +167,7 @@ export async function markAsPermanentlyDeleted(tx: {
   try {
     await safeStorage.setItem(STORAGE_KEY, JSON.stringify(deletedRecords));
     console.log(
-      `[deletedTransactionService] Permanently blacklisted transaction ID: ${tx.id}, Amount: ₹${tx.amount}`
+      `[deletedTransactionService] Recorded deleted transaction occurrence: ID ${tx.id}, Amount ₹${tx.amount}, Time ${tx.timestamp}`
     );
   } catch (error) {
     console.error('[deletedTransactionService] Failed to save deleted transaction:', error);
@@ -181,12 +175,17 @@ export async function markAsPermanentlyDeleted(tx: {
 }
 
 /**
- * Checks whether an incoming or inbox SMS corresponds to a permanently deleted transaction.
+ * Checks whether an incoming or inbox SMS corresponds to a permanently deleted transaction occurrence.
+ *
+ * Guarantees:
+ * - Strictly matches by amount AND (timestamp proximity within 120s OR verified unique UPI reference).
+ * - NEVER blocks a merchant (e.g. Swiggy, Zomato, Uber) or bank sender.
+ * - Future transactions to the same merchant or from the same bank are ALWAYS parsed and added.
  *
  * @param query.rawSms Full body text of the SMS
- * @param query.amount Optional parsed amount
+ * @param query.amount Parsed amount in currency
  * @param query.timestamp Timestamp in milliseconds when the SMS was received
- * @returns true if the message should be ignored and NOT re-imported
+ * @returns true if THIS SPECIFIC OCCURRENCE was deleted and should be ignored
  */
 export function isPermanentlyDeleted(query: {
   rawSms?: string | null;
@@ -195,40 +194,36 @@ export function isPermanentlyDeleted(query: {
 }): boolean {
   const { rawSms, amount, timestamp } = query;
 
-  // 1. Match by exact raw SMS text
-  if (rawSms) {
-    const trimmed = rawSms.trim().toLowerCase();
-    if (deletedExactTextSignatures.has(trimmed)) {
-      return true;
-    }
-
-    // 2. Match by normalized SMS text (ignores whitespace, newlines, minor punctuation)
-    const normalized = normalizeSmsText(rawSms);
-    if (normalized && deletedNormalizedTextSignatures.has(normalized)) {
-      return true;
-    }
-
-    // 3. Match by reference ID (UPI ref, UTR, Txn ID) if amount is known
-    if (amount && amount > 0) {
-      const refs = extractReferenceIds(rawSms);
-      for (const ref of refs) {
-        if (deletedReferenceSignatures.has(`ref_${ref}_${amount}`)) {
-          return true;
-        }
-      }
-    }
+  // Amount and timestamp are strictly required to target a single transaction occurrence.
+  // Without both, we NEVER block an SMS, ensuring merchants/senders are never blacklisted.
+  if (!amount || amount <= 0 || !timestamp || timestamp <= 0) {
+    return false;
   }
 
-  // 4. Match by Amount + Timestamp proximity (within 3 minutes = 180,000 ms)
-  if (amount && amount > 0 && timestamp && timestamp > 0) {
-    const PROXIMITY_WINDOW_MS = 3 * 60 * 1000; // 3 minutes
+  const PROXIMITY_WINDOW_MS = 120 * 1000; // 120 seconds (2 minutes)
+  const incomingRefs = rawSms ? extractReferenceIds(rawSms) : [];
 
-    for (const record of deletedRecords) {
-      if (Math.abs(record.amount - amount) < 0.01) {
-        const timeDiff = Math.abs(record.timestamp - timestamp);
-        if (timeDiff <= PROXIMITY_WINDOW_MS) {
-          return true;
-        }
+  for (const record of deletedRecords) {
+    // 1. Amount must match the deleted transaction
+    if (Math.abs(record.amount - amount) > 0.01) {
+      continue;
+    }
+
+    // 2. Proximity match: The message occurred within 120 seconds of the deleted transaction
+    // (matches the exact SMS in the inbox where timeDiff is 0, or simultaneous bank/UPI dual alert)
+    const timeDiff = Math.abs(record.timestamp - timestamp);
+    if (timeDiff <= PROXIMITY_WINDOW_MS) {
+      return true;
+    }
+
+    // 3. Unique Banking Reference Match (UPI Ref No / UTR / Txn ID)
+    // If both messages share the exact same verified NPCI/bank transaction reference number
+    // within 24 hours of that payment (catches delayed duplicate alerts while never matching future orders):
+    if (incomingRefs.length > 0 && record.rawSms && timeDiff <= 24 * 60 * 60 * 1000) {
+      const deletedRefs = extractReferenceIds(record.rawSms);
+      const hasSharedRef = incomingRefs.some((ref) => deletedRefs.includes(ref));
+      if (hasSharedRef) {
+        return true;
       }
     }
   }

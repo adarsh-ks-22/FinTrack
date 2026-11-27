@@ -391,12 +391,7 @@ export async function syncSmsInbox(
       const rawText = msg.body?.trim();
       if (!rawText) continue;
 
-      // 1. Skip if message is permanently deleted by user (by exact or normalized raw text)
-      if (isPermanentlyDeleted({ rawSms: rawText })) {
-        continue;
-      }
-
-      // 2. Quick deduplication check before heavy parsing
+      // 1. Quick deduplication check against already loaded active transactions
       const lowerRaw = rawText.toLowerCase();
       if (existingExactSignatures.has(lowerRaw)) {
         continue;
@@ -412,7 +407,9 @@ export async function syncSmsInbox(
         continue;
       }
 
-      // 3. Skip if permanently deleted with known amount and timestamp
+      // 2. Skip ONLY if this specific transaction occurrence was deleted by the user
+      // Strictly checks amount + timestamp proximity (within 120s) or verified unique UPI reference.
+      // Senders and merchants (e.g. Swiggy) are NEVER blocked; future transactions will be imported normally.
       if (
         isPermanentlyDeleted({
           rawSms: rawText,

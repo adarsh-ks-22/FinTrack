@@ -247,23 +247,23 @@ export default function SettingsScreen() {
 
   const handleClearDeletedSmsList = () => {
     if (deletedSmsCount === 0) {
-      showToast({ message: 'No deleted SMS records in blacklist.', variant: 'info' });
+      showToast({ message: 'No excluded transaction records found.', variant: 'info' });
       return;
     }
     Alert.alert(
-      'Reset Ignored SMS List?',
-      `Currently ${deletedSmsCount} deleted transaction${
+      'Restore Excluded Transactions?',
+      `Currently ${deletedSmsCount} deleted transaction occurrence${
         deletedSmsCount > 1 ? 's are' : ' is'
-      } blocked from re-importing. Resetting will allow these SMS messages to be re-synced if you choose to sync your inbox.`,
+      } excluded so they don't reappear during SMS sync. Future payments to merchants like Swiggy are always tracked normally.\n\nRestoring will allow these specific deleted entries to be re-imported if you choose to sync your inbox again.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Reset List',
+          text: 'Restore All',
           style: 'destructive',
           onPress: async () => {
             await clearPermanentlyDeletedList();
             setDeletedSmsCount(0);
-            showToast({ message: 'Ignored SMS blacklist cleared.', variant: 'success' });
+            showToast({ message: 'Excluded transactions list cleared.', variant: 'success' });
           },
         },
       ]
@@ -745,14 +745,14 @@ export default function SettingsScreen() {
               onPress={handleExportJsonBackup}
             />
 
-            {/* Ignored / Deleted SMS Blacklist */}
+            {/* Excluded Deleted Transactions */}
             <SettingsRow
-              icon="shield-checkmark-outline"
+              icon="receipt-outline"
               iconColor="#6366f1"
               iconBgColor="bg-indigo-50 dark:bg-indigo-950/40"
-              label="Ignored SMS Blacklist"
-              subtitle="Deleted transactions permanently blocked from SMS re-sync"
-              value={`${deletedSmsCount} ignored`}
+              label="Excluded Deleted Transactions"
+              subtitle="Specific deleted entries excluded from inbox sync (merchants/senders never blocked)"
+              value={`${deletedSmsCount} excluded`}
               onPress={handleClearDeletedSmsList}
             />
 
