@@ -163,22 +163,33 @@ export function TransactionCard({ item, deletable = true }: TransactionCardProps
     router.push({ pathname: '/modals/add-transaction', params: { transactionId: item.id, editId: item.id } });
   }, [item.id]);
 
+  // Fade in the delete action button only when swiping open; hidden at resting state (translateX = 0)
+  // to prevent any background color bleeding through borders or rounded corners in light mode
+  const deleteBtnOpacity = translateX.interpolate({
+    inputRange: [-DELETE_BTN_WIDTH, -8, 0],
+    outputRange: [1, 0.6, 0],
+    extrapolate: 'clamp',
+  });
+
   return (
-    <View className="mx-4 mb-3" style={{ overflow: 'hidden' }}>
+    <View className="mx-4 mb-3 rounded-2xl" style={{ overflow: 'hidden' }}>
       {/* ── Delete button (behind the card) ── */}
       {deletable && (
-        <View
-          className="absolute bottom-0 right-0 top-0 items-center justify-center rounded-2xl bg-red-500"
-          style={{ width: DELETE_BTN_WIDTH }}
+        <Animated.View
+          style={{
+            width: DELETE_BTN_WIDTH,
+            opacity: deleteBtnOpacity,
+          }}
+          className="absolute bottom-0 right-0 top-0 items-center justify-center rounded-2xl bg-red-500 overflow-hidden"
         >
           <TouchableHighlight
             onPress={handleDelete}
             underlayColor="#b91c1c"
             className="flex-1 w-full items-center justify-center rounded-2xl"
           >
-            <Text className="text-xs font-bold text-white">🗑️{'\n'}Delete</Text>
+            <Text className="text-xs font-bold text-white text-center">🗑️{'\n'}Delete</Text>
           </TouchableHighlight>
-        </View>
+        </Animated.View>
       )}
 
       {/* ── Swipeable card ── */}
@@ -198,7 +209,7 @@ export function TransactionCard({ item, deletable = true }: TransactionCardProps
               friction: 10,
             }).start();
           }}
-          className="flex-row items-center rounded-2xl bg-white p-4 shadow-sm border border-transparent dark:bg-gray-800 dark:border-gray-700"
+          className="flex-row items-center rounded-2xl bg-white p-4 shadow-sm border border-gray-100 dark:bg-gray-800 dark:border-gray-700"
           style={{ elevation: 2 }}
         >
           {/* ── Left: Category badge + source icon ── */}
@@ -229,7 +240,7 @@ export function TransactionCard({ item, deletable = true }: TransactionCardProps
           <CurrencyText
             amount={item.amount}
             currencySymbol={currencySymbol}
-            className="ml-2 text-sm font-bold text-red-500"
+            className="ml-2 text-sm font-bold text-red-500 dark:text-red-400"
           />
         </Pressable>
       </Animated.View>

@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { schema } from '../src/db/schema';
 import { Category, ExpenseType, Source, TransactionRecord } from '../src/types';
 
@@ -539,6 +541,25 @@ assert(extractedRefs.includes('txn99887766'), 'extractReferenceIds finds Txn ID'
   assert(
     iosHomeIndicator.bottomPadding === 34,
     'iOS pads exactly by 34dp home indicator inset'
+  );
+
+  // 14. TransactionCard Light Mode Red Border Prevention Tests (Issue #5)
+  console.log('\n--- Running TransactionCard Light Mode Red Border Safeguard Tests ---');
+
+  const txCardPath = path.resolve(__dirname, '../src/components/transactions/TransactionCard.tsx');
+  const txCardSource = fs.readFileSync(txCardPath, 'utf8');
+
+  assert(
+    !txCardSource.includes('border-transparent'),
+    'TransactionCard does not contain border-transparent (prevents red background bleed-through in light mode)'
+  );
+  assert(
+    txCardSource.includes('border-gray-100') && txCardSource.includes('dark:border-gray-700'),
+    'TransactionCard uses opaque border-gray-100 in light mode and dark:border-gray-700 in dark mode'
+  );
+  assert(
+    txCardSource.includes('deleteBtnOpacity') && txCardSource.includes('opacity: deleteBtnOpacity'),
+    'TransactionCard hides delete button in resting state via opacity interpolation (prevents subpixel corner bleed)'
   );
 
   console.log(`\nCore Engine Test Summary: ${passed} Passed, ${failed} Failed.`);
